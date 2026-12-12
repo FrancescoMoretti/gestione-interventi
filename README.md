@@ -19,14 +19,14 @@ L'applicazione gestisce i dati di configurazione degli interventi chirurgici e d
  
 È pensata per un uso interno: non è esposta pubblicamente e non implementa un sistema di autenticazione, l'accesso è limitato a chi ha visibilità sull'ambiente in cui è distribuita.
 
-Le immagini sono gestite tramite **Cloudinary**; i dati testuali sono conservati in un database **MySQL** ospitato su **Aiven**.
+Le immagini sono gestite tramite **Cloudinary**; i dati testuali sono conservati in un database **PostgreSQL** ospitato su **Aiven**.
  
 ## Stack tecnologico
  
 **Backend**
 - Node.js + Express 5
 - `dotenv` per la configurazione
-- Moduli comuni (pool MySQL su Aiven, config Cloudinary/multer, validazione escaping HTML e slider di immagini) sono estratti dalla libreria: ['express-pg-cloudinary-kit'](https://github.com/FrancescoMoretti/express-pg-cloudinary-kit)
+- Moduli comuni (pool PostgreSQL su Aiven, config Cloudinary/multer, validazione escaping HTML e slider di immagini) sono estratti dalla libreria: ['express-pg-cloudinary-kit'](https://github.com/FrancescoMoretti/express-pg-cloudinary-kit)
 
 **Frontend**
 - HTML, CSS, JavaScript vanilla
@@ -46,7 +46,7 @@ flowchart LR
     end
  
     subgraph "Storage"
-        MySQL[("Dati testuali (MySQL)")]
+        PostgreSQL[("Dati testuali (PostgreSQL)")]
         Cloudinary[("Immagini (Cloudinary)")]
     end
  
@@ -54,7 +54,7 @@ flowchart LR
     Utente -- "Inserimento/modifica/cancellazione" --> Gest
     Pub --> API
     Gest --> API
-    API -- "Query (lettura/scrittura)" --> MySQL
+    API -- "Query (lettura/scrittura)" --> PostgreSQL
     API -- "Upload/cancellazione immagini" --> Cloudinary
     Pub -. "Visualizzazione immagini" .-> Cloudinary
  
@@ -64,14 +64,14 @@ flowchart LR
  
     class Utente utente;
     class Cloudinary cloud;
-    class MySQL db;
+    class PostgreSQL db;
 ```
  
 ## Struttura del progetto
  
 ```
 ├── database/
-│   └── schema.sql                    # schema delle tabelle MySQL
+│   └── schema.sql                    # schema delle tabelle PostgreSQL
 ├── public/
 │   ├── index.html                    # home, statistiche generali
 │   ├── interventi.html               # lista interventi
@@ -94,7 +94,7 @@ flowchart LR
 │   └── immagini/favicon/
 ├── src/
 │   ├── config/
-│   │   ├── db.js                         # pool di connessione MySQL
+│   │   ├── db.js                         # pool di connessione PostgreSQL
 │   │   └── cloudinary.js           # configurazione Cloudinary e multer
 │   └── routes/
 │       ├── chirurghiRoutes.js
