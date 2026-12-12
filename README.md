@@ -26,7 +26,7 @@ Le immagini sono gestite tramite **Cloudinary**; i dati testuali sono conservati
 **Backend**
 - Node.js + Express 5
 - `dotenv` per la configurazione
-- Moduli comuni (pool MySQL su Aiven, config Cloudinary/multer, validazione escaping HTML e slider di immagini) sono estratti dalla libreria: ['express-mysql-cloudinary-kit'](https://github.com/FrancescoMoretti/express-mysql-cloudinary-kit)
+- Moduli comuni (pool MySQL su Aiven, config Cloudinary/multer, validazione escaping HTML e slider di immagini) sono estratti dalla libreria: ['express-pg-cloudinary-kit'](https://github.com/FrancescoMoretti/express-pg-cloudinary-kit)
 
 **Frontend**
 - HTML, CSS, JavaScript vanilla
@@ -106,7 +106,7 @@ flowchart LR
 ├── favicon.ico
 └── package.json
 ```
-> Validazione, keepalive del DB, gestione errori upload, escaping HTML lato client, slider immagini, error handler generico, gestore 404, gestore del favicon e gestore del filtro per barre di ricerca sono forniti da [`express-mysql-cloudinary-kit`](https://github.com/FrancescoMoretti/express-mysql-cloudinary-kit), installata come dipendenza.
+> Validazione, keepalive del DB, gestione errori upload, escaping HTML lato client, slider immagini, error handler generico, gestore 404, gestore del favicon e gestore del filtro per barre di ricerca sono forniti da [`express-pg-cloudinary-kit`](https://github.com/FrancescoMoretti/express-pg-cloudinary-kit), installata come dipendenza.
 
 ## Funzionalità
  

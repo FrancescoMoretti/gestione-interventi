@@ -3,7 +3,7 @@ const router=express.Router();
 const fs=require('fs').promises;
 const path=require('path');
 const pool=require('../config/db');
-const {escapeHTML, costruisciFiltro}=require('express-mysql-cloudinary-kit');
+const {escapeHTML, costruisciFiltro}=require('express-pg-cloudinary-kit');
 
 //endpoint per rendering server-side per lettura chirurghi
 router.get('/chirurgo.html', async (req, res, next)=>{
@@ -13,9 +13,9 @@ router.get('/chirurgo.html', async (req, res, next)=>{
         return next();//nessun id
     }
     //preparazione query
-    const query="SELECT id, CONCAT(nome, ' ', cognome) AS nome_completo FROM chirurghi WHERE id=?";
+    const query="SELECT id, CONCAT(nome, ' ', cognome) AS nome_completo FROM chirurghi WHERE id=$1";
     try{
-        const [result]=await pool.query(query, [id]);
+        const {rows:result}=await pool.query(query, [id]);
         //nessun chirurgo trovato
         if(result.length===0){
             return next();
@@ -53,11 +53,11 @@ router.post("/api/chirurgo", async (req, res)=>{
     nome=nome.trim();
     cognome=cognome.trim();
     //preparazione query
-    const query=`INSERT INTO chirurghi (nome, cognome) VALUES(?, ?)`;
+    const query=`INSERT INTO chirurghi (nome, cognome) VALUES($1, $2) RETURNING id`;
     try{
-        const [result]=await pool.query(query, [nome, cognome]);
+        const result=await pool.query(query, [nome, cognome]);
         //chirurgo non inserito
-        if(result.affectedRows!==1){
+        if(result.rowCount!==1){
             return res.status(500).json({
                 success: false,
                 message: "Impossibile aggiungere il chirurgo."
@@ -66,7 +66,7 @@ router.post("/api/chirurgo", async (req, res)=>{
         //chirurgo inserito
         return res.status(201).json({
             success: true,
-            message: `Chirurgo aggiunto con successo, con id: ${result.insertId}.`
+            message: `Chirurgo aggiunto con successo, con id: ${result.rows[0].id}.`
         });//201: created
     }catch(err){
         console.error("Errore nell'endpoint POST chirurgo: ", err);
@@ -88,11 +88,11 @@ router.delete("/api/chirurgo/:id", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const query="DELETE FROM chirurghi WHERE id=?";
+    const query="DELETE FROM chirurghi WHERE id=$1";
     try{
-        const [result]=await pool.query(query, [id]);
+        const result=await pool.query(query, [id]);
         //cancellazione non avvenuta
-        if(result.affectedRows===0){
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Impossibile eliminare il chirurgo."
@@ -105,7 +105,7 @@ router.delete("/api/chirurgo/:id", async (req, res)=>{
         });
     }catch(err){
         console.error("Errore nell'endpoint DELETE chirurgo: ", err);
-        if(err.code==='ER_ROW_IS_REFERENCED_2'){
+        if(err.code==='23503'){//23503: violazione chiave esterna
             return res.status(409).json({
                 success: false,
                 message: "Impossibile eliminare un chirurgo associato a degli interventi."
@@ -124,7 +124,7 @@ router.get("/api/chirurghi", async (req, res)=>{
     const limite=parseInt(limit, 10) || 5;//converto in intero base 10, oppure assegno 5
     const inizio=parseInt(offset, 10) || 0;//converto in intero base 10, oppure assegno 0
     //query per contare le righe che avrà la tabella
-    let queryTotali="SELECT COUNT(*) AS totali FROM chirurghi c";
+    let queryTotali="SELECT COUNT(*)::int AS totali FROM chirurghi c";
     //query per estrarre nome e cognome dei chirurghi
     let queryChirurghi=`SELECT c.id, c.nome, c.cognome, CONCAT(c.nome, ' ', c.cognome) AS nome_completo FROM chirurghi c`;
     let paramsChirurghi=[];
@@ -138,13 +138,14 @@ router.get("/api/chirurghi", async (req, res)=>{
     //gestione ordinamento
     queryChirurghi+=" ORDER BY c.cognome ASC";//spazio all'inizio
     if(tutti!=="true"){
-        queryChirurghi+=" LIMIT ? OFFSET ?";//spazio all'inizio
+        const n=parametri.length;
+        queryChirurghi+=` LIMIT $${n+1} OFFSET $${n+2}`;//spazio all'inizio
         paramsChirurghi.push(limite, inizio);
     }
     try{
-        const [risultatoTotale]=await pool.query(queryTotali, paramsTotali);
+        const {rows:risultatoTotale}=await pool.query(queryTotali, paramsTotali);
         const totali=risultatoTotale[0].totali;
-        const [righe]=await pool.query(queryChirurghi, paramsChirurghi);
+        const {rows:righe}=await pool.query(queryChirurghi, paramsChirurghi);
         return res.json({
             success: true,
             chirurghi: righe,
@@ -170,9 +171,9 @@ router.get("/api/chirurgo/:id", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const query="SELECT id, nome, cognome FROM chirurghi WHERE id=?";
+    const query="SELECT id, nome, cognome FROM chirurghi WHERE id=$1";
     try{
-        const [result]=await pool.query(query, [id]);
+        const {rows:result}=await pool.query(query, [id]);
         //chirurgo non trovato
         if(result.length===0){
             return res.status(404).json({
@@ -208,11 +209,11 @@ router.put("/api/chirurgo/:id", async (req, res)=>{
     nome=nome.trim();
     cognome=cognome.trim();
     //preparazione query
-    const query="UPDATE chirurghi SET nome=?, cognome=? WHERE id=?";
+    const query="UPDATE chirurghi SET nome=$1, cognome=$2 WHERE id=$3";
     try{
-        const [result]=await pool.query(query, [nome, cognome, id]);
+        const result=await pool.query(query, [nome, cognome, id]);
         //aggiornamento non avvenuto
-        if(result.affectedRows===0){
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Chirurgo non trovato."
@@ -243,11 +244,11 @@ router.get("/api/chirurgo/:id/statistiche", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const query="SELECT id FROM chirurghi WHERE id=?";
-    const queryInterventi="SELECT COUNT(*) AS numero_interventi FROM interventi WHERE chirurgo=?";
-    const querySpecialistiche="SELECT s.nome, COUNT(*) AS numero_interventi FROM interventi i JOIN specialistiche s ON i.specialistica=s.id WHERE i.chirurgo=? GROUP BY s.id, s.nome ORDER BY numero_interventi DESC LIMIT 3";
+    const query="SELECT id FROM chirurghi WHERE id=$1";
+    const queryInterventi="SELECT COUNT(*)::int AS numero_interventi FROM interventi WHERE chirurgo=$1";
+    const querySpecialistiche="SELECT s.nome, COUNT(*)::int AS numero_interventi FROM interventi i JOIN specialistiche s ON i.specialistica=s.id WHERE i.chirurgo=$1 GROUP BY s.id, s.nome ORDER BY numero_interventi DESC LIMIT 3";
     try{
-        const [result]=await pool.query(query, [id]);
+        const {rows:result}=await pool.query(query, [id]);
         //chirurgo non trovato
         if(result.length===0){
             return res.status(404).json({
@@ -256,8 +257,8 @@ router.get("/api/chirurgo/:id/statistiche", async (req, res)=>{
             });//404: not found
         }
         //chirurgo trovato
-        const [resultInterventi]=await pool.query(queryInterventi, [id]);
-        const [resultSpecialistiche]=await pool.query(querySpecialistiche, [id]);
+        const {rows:resultInterventi}=await pool.query(queryInterventi, [id]);
+        const {rows:resultSpecialistiche}=await pool.query(querySpecialistiche, [id]);
         return res.json({
             success: true,
             content: {

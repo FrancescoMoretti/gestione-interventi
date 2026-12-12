@@ -3,7 +3,7 @@ const router=express.Router();
 const fs=require('fs').promises;
 const path=require('path');
 const pool=require('../config/db');
-const {escapeHTML, costruisciFiltro}=require('express-mysql-cloudinary-kit');
+const {escapeHTML, costruisciFiltro}=require('express-pg-cloudinary-kit');
 
 //endpoint per rendering server-side per lettura specialistiche
 router.get('/specialistica.html', async (req, res, next)=>{
@@ -13,9 +13,9 @@ router.get('/specialistica.html', async (req, res, next)=>{
         return next();//nessun id
     }
     //preparazione query
-    const query="SELECT id, nome FROM specialistiche WHERE id=?";
+    const query="SELECT id, nome FROM specialistiche WHERE id=$1";
     try{
-        const [result]=await pool.query(query, [id]);
+        const {rows:result}=await pool.query(query, [id]);
         //nessuna specialistica trovata
         if(result.length===0){
             return next();
@@ -52,11 +52,11 @@ router.post("/api/specialistica", async (req, res)=>{
     }
     nome=nome.trim();
     //preparazione query
-    const query=`INSERT INTO specialistiche (nome) VALUES (?)`;
+    const query=`INSERT INTO specialistiche (nome) VALUES ($1) RETURNING id`;
     try{
-        const [result]=await pool.query(query, [nome]);
+        const result=await pool.query(query, [nome]);
         //specialistica non inserita
-        if(result.affectedRows!==1){
+        if(result.rowCount!==1){
             return res.status(500).json({
                 success: false,
                 message: "Impossibile aggiungere la specialistica."
@@ -65,10 +65,16 @@ router.post("/api/specialistica", async (req, res)=>{
         //specialistica inserita
         return res.status(201).json({
             success: true,
-            message: `Specialistica aggiunta con successo, con id: ${result.insertId}.`
+            message: `Specialistica aggiunta con successo, con id: ${result.rows[0].id}.`
         });//201: created
     }catch(err){
         console.error("Errore nell'endpoint POST specialistica: ", err);
+        if(err.code==='23505'){//23505: entry duplicata
+            return res.status(400).json({
+                success: false,
+                message: "Errore: specialistica già presente."
+            });
+        }
         return res.status(500).json({
             success: false,
             message: "Errore interno durante l'inserimento."
@@ -87,11 +93,11 @@ router.delete("/api/specialistica/:id", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const query="DELETE FROM specialistiche WHERE id=?";
+    const query="DELETE FROM specialistiche WHERE id=$1";
     try{
-        const [result]=await pool.query(query, [id]);
+        const result=await pool.query(query, [id]);
         //cancellazione non avvenuta
-        if(result.affectedRows===0){
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Impossibile eliminare la specialistica."
@@ -104,7 +110,7 @@ router.delete("/api/specialistica/:id", async (req, res)=>{
         });
     }catch(err){
         console.error("Errore nell'endpoint DELETE specialistica: ", err);
-        if(err.code==='ER_ROW_IS_REFERENCED_2'){
+        if(err.code==='23503'){//23503: violazione chiave esterna
             return res.status(409).json({
                 success: false,
                 message: "Impossibile eliminare una specialistica associata a degli interventi."
@@ -123,7 +129,7 @@ router.get("/api/specialistiche", async (req, res)=>{
     const limite=parseInt(limit, 10) || 5;//converto in intero base 10, oppure assegno 5
     const inizio=parseInt(offset, 10) || 0;//converto in intero base 10, oppure assegno 0
     //query per contare le righe che avrà la tabella
-    let queryTotali="SELECT COUNT(*) AS totali FROM specialistiche s";
+    let queryTotali="SELECT COUNT(*)::int AS totali FROM specialistiche s";
     //query per estrarre nome della specialistica
     let querySpecialistiche=`SELECT s.id, s.nome FROM specialistiche s`;
     let paramsSpecialistiche=[];
@@ -138,13 +144,14 @@ router.get("/api/specialistiche", async (req, res)=>{
     querySpecialistiche+=" ORDER BY s.nome ASC";//spazio all'inizio
     //recupero di tutte le specialistiche o solo una parte
     if(tutti!=="true"){
-        querySpecialistiche+=" LIMIT ? OFFSET ?";//spazio all'inizio
+        const n=parametri.length;
+        querySpecialistiche+=` LIMIT $${n+1} OFFSET $${n+2}`;//spazio all'inizio
         paramsSpecialistiche.push(limite, inizio);
     }
     try{
-        const [risultatoTotale]=await pool.query(queryTotali, paramsTotali);
+        const {rows:risultatoTotale}=await pool.query(queryTotali, paramsTotali);
         const totali=risultatoTotale[0].totali;
-        const [righe]=await pool.query(querySpecialistiche, paramsSpecialistiche);
+        const {rows:righe}=await pool.query(querySpecialistiche, paramsSpecialistiche);
         return res.json({
             success: true,
             specialistiche: righe,
@@ -170,9 +177,9 @@ router.get("/api/specialistica/:id", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const query="SELECT id, nome FROM specialistiche WHERE id=?";
+    const query="SELECT id, nome FROM specialistiche WHERE id=$1";
     try{
-        const [result]=await pool.query(query, [id]);
+        const {rows:result}=await pool.query(query, [id]);
         //specialistica non trovata
         if(result.length===0){
             return res.status(404).json({
@@ -207,11 +214,11 @@ router.put("/api/specialistica/:id", async (req, res)=>{
     }
     nome=nome.trim();
     //preparazione query
-    const query="UPDATE specialistiche SET nome=? WHERE id=?";
+    const query="UPDATE specialistiche SET nome=$1 WHERE id=$2";
     try{
-        const [result]=await pool.query(query, [nome, id]);
+        const result=await pool.query(query, [nome, id]);
         //aggiornamento avvenuto
-        if(result.affectedRows===0){
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Specialistica non trovata."
@@ -242,11 +249,11 @@ router.get("/api/specialistica/:id/statistiche", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const query="SELECT id FROM specialistiche WHERE id=?";
-    const queryInterventi="SELECT COUNT(*) AS numero_interventi FROM interventi WHERE specialistica=?";
-    const queryChirurghi="SELECT CONCAT(c.nome, ' ', c.cognome) AS nome_completo, COUNT(*) AS numero_interventi FROM interventi i JOIN chirurghi c ON i.chirurgo=c.id WHERE i.specialistica=? GROUP BY c.id, nome_completo ORDER BY numero_interventi DESC LIMIT 3";
+    const query="SELECT id FROM specialistiche WHERE id=$1";
+    const queryInterventi="SELECT COUNT(*)::int AS numero_interventi FROM interventi WHERE specialistica=$1";
+    const queryChirurghi="SELECT CONCAT(c.nome, ' ', c.cognome) AS nome_completo, COUNT(*)::int AS numero_interventi FROM interventi i JOIN chirurghi c ON i.chirurgo=c.id WHERE i.specialistica=$1 GROUP BY c.id, nome_completo ORDER BY numero_interventi DESC LIMIT 3";
     try{
-        const [result]=await pool.query(query, [id]);
+        const {rows:result}=await pool.query(query, [id]);
         //specialistica non trovata
         if(result.length===0){
             return res.status(404).json({
@@ -255,8 +262,8 @@ router.get("/api/specialistica/:id/statistiche", async (req, res)=>{
             });//404: not found
         }
         //specialistica trovata
-        const [resultInterventi]=await pool.query(queryInterventi, [id]);
-        const [resultChirurghi]=await pool.query(queryChirurghi, [id]);
+        const {rows:resultInterventi}=await pool.query(queryInterventi, [id]);
+        const {rows:resultChirurghi}=await pool.query(queryChirurghi, [id]);
         return res.json({
             success: true,
             content: {

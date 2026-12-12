@@ -4,7 +4,7 @@ const fs=require('fs').promises;
 const path=require('path');
 const pool=require('../config/db');
 const {cloudinary, upload, uploadToCloudinary}=require('../config/cloudinary');
-const {escapeHTML, costruisciFiltro, gestioneErroriUpload}=require('express-mysql-cloudinary-kit');
+const {escapeHTML, costruisciFiltro, gestioneErroriUpload}=require('express-pg-cloudinary-kit');
 
 //endpoint per rendering server-side per lettura intervento
 router.get('/intervento.html', async (req, res, next)=>{
@@ -14,9 +14,9 @@ router.get('/intervento.html', async (req, res, next)=>{
         return next();//nessun id
     }
     //preparazione query
-    const query="SELECT id, nome FROM interventi WHERE id=?";
+    const query="SELECT id, nome FROM interventi WHERE id=$1";
     try{
-        const [result]=await pool.query(query, [id]);
+        const {rows:result}=await pool.query(query, [id]);
         //nessun intervento trovato
         if(result.length===0){
             return next();
@@ -62,14 +62,14 @@ router.post("/api/intervento", upload.array("immagini"), async (req, res)=>{
     strumentario=strumentario.trim();
     let publicIds=[];//id pubblici delle immagini caricate su cloudinary
     //preparazione query
-    const queryIntervento=`INSERT INTO interventi (nome, descrizione, chirurgo, specialistica, setting, anestesia, campo_operatorio, monouso, strumentario) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-    const queryImmagine=`INSERT INTO tavoli (intervento, url_immagine) VALUES (?, ?)`;
-    const connection=await pool.getConnection();
+    const queryIntervento=`INSERT INTO interventi (nome, descrizione, chirurgo, specialistica, setting, anestesia, campo_operatorio, monouso, strumentario) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`;
+    const queryImmagine=`INSERT INTO tavoli (intervento, url_immagine) VALUES ($1, $2)`;
+    const connection=await pool.connect();
     try{
-        await connection.beginTransaction();
-        const [result]=await connection.execute(queryIntervento, [nome, descrizione, chirurgo, specialistica, setting, anestesia, campo, monouso, strumentario]);
+        await connection.query('BEGIN');
+        const result=await connection.query(queryIntervento, [nome, descrizione, chirurgo, specialistica, setting, anestesia, campo, monouso, strumentario]);
         //intervento non inserito => lascio che vada nel catch
-        const interventoId=result.insertId;//id dell'intervento inserito
+        const interventoId=result.rows[0].id;//id dell'intervento inserito
         //caricamento immagini su cloudinary
         if(files && files.length>0){
             for(let i=0; i<files.length; i++){
@@ -77,16 +77,16 @@ router.post("/api/intervento", upload.array("immagini"), async (req, res)=>{
                 const {imageUrl, publicId}=await uploadToCloudinary(file.buffer, "tavoli");
                 publicIds.push(publicId);
                 //query inserimento immagine
-                await connection.execute(queryImmagine, [interventoId, imageUrl]);
+                await connection.query(queryImmagine, [interventoId, imageUrl]);
             }
         }
-        await connection.commit();
+        await connection.query('COMMIT');
         return res.status(201).json({
             success: true,
-            message: `Intervento inserito con successo, con id: ${result.insertId}.`
+            message: `Intervento inserito con successo, con id: ${interventoId}.`
         });
     }catch(err){
-        await connection.rollback();
+        await connection.query('ROLLBACK');
         try{
             if(publicIds.length>0){
                 for(let i=0; i<publicIds.length; i++){
@@ -118,10 +118,10 @@ router.delete("/api/intervento/:id", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const queryImmagini="SELECT t.url_immagine FROM tavoli t JOIN interventi i ON t.intervento=i.id WHERE i.id=?";
-    const queryInterventi="DELETE FROM interventi WHERE id=?";
+    const queryImmagini="SELECT t.url_immagine FROM tavoli t JOIN interventi i ON t.intervento=i.id WHERE i.id=$1";
+    const queryInterventi="DELETE FROM interventi WHERE id=$1";
     try{
-        const [immagini]=await pool.query(queryImmagini, [id]);
+        const {rows:immagini}=await pool.query(queryImmagini, [id]);
         if(immagini.length>0){
             const publicIds=immagini.map(img=>{
                 //estraggo il public_id dall'url dell'immagine ('.../v12345/campione.jpg'=>'campione')
@@ -132,10 +132,10 @@ router.delete("/api/intervento/:id", async (req, res)=>{
             await cloudinary.api.delete_resources(publicIds);
         }
         //cancello l'intervento dal DB
-        const [result]=await pool.query(queryInterventi, [id]);
+        const result=await pool.query(queryInterventi, [id]);
         //le immagini vengono cancellate a cascata
         //cancellazione non avvenuta
-        if(result.affectedRows===0){
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Intervento non presente nel database."
@@ -161,7 +161,7 @@ router.get("/api/interventi", async (req, res)=>{
     const limite=parseInt(limit, 10) || 5;//converto in intero base 10, oppure assegno 5
     const inizio=parseInt(offset, 10) || 0;//converto in intero base 10, oppure assegno 0
     //query per contare le righe che avrà la tabella
-    let queryTotali="SELECT COUNT(*) AS totali FROM interventi i JOIN chirurghi c ON i.chirurgo=c.id JOIN specialistiche s ON i.specialistica=s.id";
+    let queryTotali="SELECT COUNT(*)::int AS totali FROM interventi i JOIN chirurghi c ON i.chirurgo=c.id JOIN specialistiche s ON i.specialistica=s.id";
     //query per estrarre dati sugli interventi
     let queryInterventi=`SELECT i.id, i.nome, c.cognome AS chirurgo, s.nome AS specialistica FROM interventi i JOIN chirurghi c ON i.chirurgo=c.id JOIN specialistiche s ON i.specialistica=s.id`;
     let paramsInterventi=[];
@@ -173,12 +173,13 @@ router.get("/api/interventi", async (req, res)=>{
     paramsTotali.push(...parametri);//...<=>spread operator: parametri è un array e con "..." davanti vengono passati gli elementi che contiene separatamente
     paramsInterventi.push(...parametri);//<=>spread operator: parametri è un array e con "..." davanti vengono passati gli elementi che contiene separatamente
     //gestione ordinamento
-    queryInterventi+=" ORDER BY i.nome ASC LIMIT ? OFFSET ?";//spazio all'inizio
+    const n=parametri.length;
+    queryInterventi+=` ORDER BY i.nome ASC LIMIT $${n+1} OFFSET $${n+2}`;//spazio all'inizio
     paramsInterventi.push(limite, inizio);
     try{
-        const [risultatoTotale]=await pool.query(queryTotali, paramsTotali);
+        const {rows:risultatoTotale}=await pool.query(queryTotali, paramsTotali);
         const totali=risultatoTotale[0].totali;
-        const [righe]=await pool.query(queryInterventi, paramsInterventi);
+        const {rows:righe}=await pool.query(queryInterventi, paramsInterventi);
         return res.json({
             success: true,
             interventi: righe,
@@ -204,10 +205,10 @@ router.get("/api/intervento/:id", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const queryInterventi="SELECT i.id, i.nome, i.descrizione, i.chirurgo, CONCAT(c.nome, ' ', c.cognome) AS nome_chirurgo, i.specialistica, s.nome AS nome_specialistica, i.setting, i.anestesia, i.campo_operatorio AS campo, i.monouso, i.strumentario FROM interventi i JOIN chirurghi c ON i.chirurgo=c.id JOIN specialistiche s ON i.specialistica=s.id WHERE i.id=?";
-    const queryImmagini="SELECT url_immagine FROM tavoli WHERE intervento=? ORDER BY id ASC";
+    const queryInterventi="SELECT i.id, i.nome, i.descrizione, i.chirurgo, CONCAT(c.nome, ' ', c.cognome) AS nome_chirurgo, i.specialistica, s.nome AS nome_specialistica, i.setting, i.anestesia, i.campo_operatorio AS campo, i.monouso, i.strumentario FROM interventi i JOIN chirurghi c ON i.chirurgo=c.id JOIN specialistiche s ON i.specialistica=s.id WHERE i.id=$1";
+    const queryImmagini="SELECT url_immagine FROM tavoli WHERE intervento=$1 ORDER BY id ASC";
     try{
-        const [resultInterventi]=await pool.query(queryInterventi, [id]);
+        const {rows:resultInterventi}=await pool.query(queryInterventi, [id]);
         //risorsa non trovata
         if(resultInterventi.length===0){
             return res.status(404).json({
@@ -218,7 +219,7 @@ router.get("/api/intervento/:id", async (req, res)=>{
         //risorsa trovata
         const intervento=resultInterventi[0];
         //recupero immagini
-        const [resultImmagini]=await pool.query(queryImmagini, [intervento.id]);
+        const {rows:resultImmagini}=await pool.query(queryImmagini, [intervento.id]);
         const listaUrlImmagini=resultImmagini.map(riga=>riga.url_immagine);
         return res.json({
             success: true,
@@ -261,11 +262,11 @@ router.put("/api/intervento/:id", async (req, res)=>{
     monouso=monouso.trim();
     strumentario=strumentario.trim();
     //preparazione query
-    const query="UPDATE interventi SET nome=?, descrizione=?, chirurgo=?, specialistica=?, setting=?, anestesia=?, campo_operatorio=?, monouso=?, strumentario=? WHERE id=?";
+    const query="UPDATE interventi SET nome=$1, descrizione=$2, chirurgo=$3, specialistica=$4, setting=$5, anestesia=$6, campo_operatorio=$7, monouso=$8, strumentario=$9 WHERE id=$10";
     try{
-        const [result]=await pool.query(query, [nome, descrizione, chirurgo, specialistica, setting, anestesia, campo, monouso, strumentario, id]);
+        const result=await pool.query(query, [nome, descrizione, chirurgo, specialistica, setting, anestesia, campo, monouso, strumentario, id]);
         //aggiornamento non avvenuto
-        if(result.affectedRows===0){
+        if(result.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Intervento non trovato."

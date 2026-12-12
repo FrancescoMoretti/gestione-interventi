@@ -3,7 +3,7 @@ const express=require('express');
 const path=require('path');
 
 const pool=require('./src/config/db');
-const {keepAlive, errorHandler, createNotFoundHandler, createFaviconHandler}=require('express-mysql-cloudinary-kit');
+const {keepAlive, errorHandler, createNotFoundHandler, createFaviconHandler}=require('express-pg-cloudinary-kit');
 keepAlive(pool);//funzione di keepalive per non far andare il db (Aiven) in timeout
 
 const app=express();
@@ -33,7 +33,7 @@ app.use(express.static('public'));
 
 //inncludo libreria per script frontend
 app.use('/lib', express.static(
-    path.join(path.dirname(require.resolve('express-mysql-cloudinary-kit/package.json')), 'client')
+    path.join(path.dirname(require.resolve('express-pg-cloudinary-kit/package.json')), 'client')
 ));
 
 //favicon

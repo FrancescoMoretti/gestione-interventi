@@ -2,7 +2,7 @@ const express=require('express');
 const router=express.Router();
 const pool=require('../config/db');
 const {cloudinary, upload, uploadToCloudinary}=require('../config/cloudinary');
-const {gestioneErroriUpload}=require('express-mysql-cloudinary-kit');
+const {gestioneErroriUpload}=require('express-pg-cloudinary-kit');
 
 //endpoint per lista immagini tavoli
 router.get("/api/intervento/:id/tavoli", async (req, res)=>{
@@ -15,10 +15,10 @@ router.get("/api/intervento/:id/tavoli", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const queryIntervento="SELECT id FROM interventi WHERE id=?";
-    const queryImmagini="SELECT id, url_immagine FROM tavoli WHERE intervento=? ORDER BY id";
+    const queryIntervento="SELECT id FROM interventi WHERE id=$1";
+    const queryImmagini="SELECT id, url_immagine FROM tavoli WHERE intervento=$1 ORDER BY id";
     try{
-        const [resultIntervento]=await pool.query(queryIntervento, [id]);
+        const {rows:resultIntervento}=await pool.query(queryIntervento, [id]);
         //intervento non trovato
         if(resultIntervento.length===0){
             return res.status(404).json({
@@ -27,7 +27,7 @@ router.get("/api/intervento/:id/tavoli", async (req, res)=>{
             });//404: not found
         }
         //intervento trovato
-        const [resultImmagini]=await pool.query(queryImmagini, [id]);
+        const {rows:resultImmagini}=await pool.query(queryImmagini, [id]);
         //tavoli trovati (vale anche se sono 0)
         return res.json({
             success: true,
@@ -61,10 +61,10 @@ router.post("/api/intervento/:id/tavolo", upload.array('immagini'), async (req, 
         });//400: bad request
     }
     //preparazione query
-    const queryImmagini="INSERT INTO tavoli (intervento, url_immagine) VALUES (?, ?)";
-    const queryIntervento="SELECT id FROM interventi WHERE id=?";
+    const queryImmagini="INSERT INTO tavoli (intervento, url_immagine) VALUES ($1, $2)";
+    const queryIntervento="SELECT id FROM interventi WHERE id=$1";
     try{
-        const [resultIntervento]=await pool.query(queryIntervento, [id]);
+        const {rows:resultIntervento}=await pool.query(queryIntervento, [id]);
         //intervento non trovato
         if(resultIntervento.length===0){
             return res.status(404).json({
@@ -111,25 +111,25 @@ router.post("/api/intervento/:id/tavolo", upload.array('immagini'), async (req, 
         }
     }
     //se ho più immagini => uso connection
-    const connection=await pool.getConnection();
+    const connection=await pool.connect();
     let publicIds=[];//id pubblici delle immagini caricate su cloudinary
     try{
-        await connection.beginTransaction();
+        await connection.query('BEGIN');
         //caricamento delle immagini su cloudinary
         for(let i=0; i<files.length; i++){
             const file=files[i];
             const {imageUrl, publicId}=await uploadToCloudinary(file.buffer, "tavoli");
             publicIds.push(publicId);
             //query inserimento immagine
-            await connection.execute(queryImmagini, [id, imageUrl]);
+            await connection.query(queryImmagini, [id, imageUrl]);
         }
-        await connection.commit();
+        await connection.query('COMMIT');
         return res.json({
             success: true,
             message: "Immagini inserite con successo!"
         });
     }catch(err){
-        await connection.rollback();
+        await connection.query('ROLLBACK');
         try{
             if(publicIds.length>0){
                 for(let i=0; i<publicIds.length; i++){
@@ -167,10 +167,10 @@ router.delete("/api/intervento/:id/tavolo/:idTavolo", async (req, res)=>{
         });//400: bad request
     }
     //preparazione query
-    const queryImmagine="SELECT url_immagine FROM tavoli WHERE id=? AND intervento=?";
-    const queryCancellazione="DELETE FROM tavoli WHERE id=?";
+    const queryImmagine="SELECT url_immagine FROM tavoli WHERE id=$1 AND intervento=$2";
+    const queryCancellazione="DELETE FROM tavoli WHERE id=$1";
     try{
-        const [resultImmagine]=await pool.query(queryImmagine, [idTavolo, id]);
+        const {rows:resultImmagine}=await pool.query(queryImmagine, [idTavolo, id]);
         //immagine non trovata
         if(resultImmagine.length===0){
             return res.status(404).json({
@@ -185,9 +185,9 @@ router.delete("/api/intervento/:id/tavolo/:idTavolo", async (req, res)=>{
         //cancello immagine da cloudinary
         await cloudinary.uploader.destroy(publicId);
         //cancello tavolo dal DB
-        const [resultCancellazione]=await pool.query(queryCancellazione, [idTavolo]);
+        const resultCancellazione=await pool.query(queryCancellazione, [idTavolo]);
         //cancellazione non avvenuta
-        if(resultCancellazione.affectedRows===0){
+        if(resultCancellazione.rowCount===0){
             return res.status(404).json({
                 success: false,
                 message: "Immagine non presente nel database."
